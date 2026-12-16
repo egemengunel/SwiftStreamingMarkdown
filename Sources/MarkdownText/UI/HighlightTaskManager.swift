@@ -5,44 +5,32 @@
 
 import Foundation
 import HighlightSwift
+import SwiftUI
 
-actor HighlightTaskManager: ObservableObject {
-  /// Shared Highlight instance to avoid creating multiple JSContext/HLJS instances.
-  /// Each Highlight() creates its own JSContext and evaluates highlight.min.js (~600KB).
-  /// When multiple CodeBlockViews render concurrently, N separate JSContexts cause
-  /// JavaScriptCore OOM crashes (COPILOT-IOS-3F9C, 3F7Z, 3FSQ).
-  private static let sharedHighlight = Highlight()
-
-  private var latestCode: String?
-  private var latestColors: HighlightColors?
-  private var isProcessing = false
-
-  func enqueueCode(_ code: String, colors: HighlightColors, completion: @escaping (AttributedString) -> Void) {
-    latestCode = code
-    latestColors = colors
-
-    if !isProcessing {
-      Task {
-        await processQueue(completion: completion)
-      }
-    }
+actor HighlightTaskManager {
+  struct Request: Hashable {
+    let code: String
+    let theme: CodeBlockConfig.Theme
+    let scheme: ColorScheme
   }
 
-  private func processQueue(completion: @escaping (AttributedString) -> Void) async {
-    guard !isProcessing else { return }
+  static let shared = HighlightTaskManager()
 
-    isProcessing = true
+  // Each Highlight owns a JSContext. Share it across blocks and keep a small
+  // recent history so scrolling a finished block offscreen doesn't reimport HTML.
+  private let highlighter = Highlight()
+  private var recent: [(Request, AttributedString)] = []
 
-    while let codeToProcess = latestCode, let colors = latestColors {
-      latestCode = nil
-
-      if let result = try? await Self.sharedHighlight.attributedText(codeToProcess, colors: colors) {
-        await MainActor.run {
-          completion(result)
-        }
-      }
+  func highlighted(_ request: Request) async -> AttributedString? {
+    if let cached = recent.first(where: { $0.0 == request }) {
+      return cached.1
     }
-
-    isProcessing = false
+    guard !Task.isCancelled else { return nil }
+    let colors = request.theme.highlightColors(for: request.scheme)
+    guard let result = try? await highlighter.attributedText(request.code, colors: colors),
+          !Task.isCancelled else { return nil }
+    if recent.count == 8 { recent.removeFirst() }
+    recent.append((request, result))
+    return result
   }
 }

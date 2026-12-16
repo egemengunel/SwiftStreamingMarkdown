@@ -17,25 +17,30 @@ public struct DocumentView: View {
 
   let renderableDocument: RenderableDocument
   let config: MarkdownRenderConfig
+  let isStreaming: Bool
 
   /// Create a `DocumentView`.
   /// - Parameters:
   ///   - renderableDocument: The parsed Markdown document to render.
   ///   - config: Render configuration. Defaults to `.default`.
+  ///   - isStreaming: Defer highlighting while the active block is incomplete.
   ///   - listener: Optional listener that receives render and interaction events.
   public init(
     renderableDocument: RenderableDocument,
     config: MarkdownRenderConfig = .default,
+    isStreaming: Bool = false,
     listener: MarkdownListener? = nil
   ) {
     self.renderableDocument = renderableDocument
     self.config = config
+    self.isStreaming = isStreaming
     self._controller = StateObject(wrappedValue: MarkdownController(listener: listener))
   }
 
   public var body: some View {
     BlockView(renderables: renderableDocument.renderables)
     .environment(\.markdownConfig, config)
+    .environment(\.isStreamingMarkdownBlock, isStreaming)
     .environment(\.markdownController, controller)
     .task {
       await controller.onAppear(markdown: renderableDocument)
@@ -60,6 +65,7 @@ public struct DocumentView: View {
 }
 
 extension EnvironmentValues {
+  @Entry var isStreamingMarkdownBlock = false
   /// The render configuration applied to descendant Markdown views.
   @Entry public var markdownConfig: MarkdownRenderConfig = .default
   /// The shared controller used by descendant Markdown views to route

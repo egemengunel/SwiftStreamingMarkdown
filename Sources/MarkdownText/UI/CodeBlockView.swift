@@ -4,7 +4,6 @@
 //
 
 import Foundation
-import HighlightSwift
 import SwiftUI
 
 struct CodeBlockView: View {
@@ -12,25 +11,24 @@ struct CodeBlockView: View {
   @Environment(\.markdownConfig) private var config: MarkdownRenderConfig
   @Environment(\.colorScheme) private var colorScheme
 
+  @Environment(\.isStreamingMarkdownBlock) private var isStreaming
+
   let language: String
   let code: String
   let onCodeCopied: (() -> Void)?
 
   @State var copied: Bool = false
-  @State var attributedString: AttributedString?
-  @StateObject private var taskManager: HighlightTaskManager = HighlightTaskManager()
+  @State private var highlighted: (request: HighlightTaskManager.Request, text: AttributedString)?
+
+  private var request: HighlightTaskManager.Request? {
+    guard !isStreaming, !code.isEmpty else { return nil }
+    return .init(code: code, theme: config.codeBlockConfig.theme, scheme: colorScheme)
+  }
 
   init(language: String, code: String, onCodeCopied: (() -> Void)? = nil) {
     self.language = language
     self.code = code
     self.onCodeCopied = onCodeCopied
-  }
-
-  private func updateAttributedString(code: String, scheme: ColorScheme) async {
-    let colors = config.codeBlockConfig.theme.highlightColors(for: scheme)
-    await taskManager.enqueueCode(code, colors: colors) { newAttributedString in
-      self.attributedString = newAttributedString
-    }
   }
 
   private var backgroundColor: Color? {
@@ -45,17 +43,15 @@ struct CodeBlockView: View {
   var codeblock: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top) {
-        if #available(iOS 16.1, *) {  // Minimum version for HighlightSwift
-          Text(attributedString ?? AttributedString(code))
-            .font(config.codeBlockConfig.codeTextFonts)
-            .transition(.opacity)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-          Text(code)
-            .font(config.codeBlockConfig.codeTextFonts)
-            .foregroundStyle(Color.Theme.Component.CodeBlock.Foreground.FunctionParameter)
-            .transition(.opacity)
+        Group {
+          if let highlighted, highlighted.request == request {
+            Text(highlighted.text)
+          } else {
+            Text(verbatim: code)
+          }
         }
+        .font(config.codeBlockConfig.codeTextFonts)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
 
     }.transaction { transaction in
@@ -120,34 +116,19 @@ struct CodeBlockView: View {
             ))
           )
         })
-    }.onChange(of: copied, perform: { isCopied in
-      if isCopied {
-        Task {
-          try await Task.sleep(seconds: 3)
-          copied = false
-        }
-      }
-    })
-    .onChange(of: code, perform: { value in
-      Task {
-        await updateAttributedString(code: value, scheme: colorScheme)
-      }
-    })
-    .onChange(of: colorScheme, perform: { newValue in
-      Task {
-        await updateAttributedString(code: code, scheme: newValue)
-      }
-    })
-    .onChange(of: config, perform: { _ in
-      Task {
-        await updateAttributedString(code: code, scheme: colorScheme)
-      }
-    })
-    .onAppear(perform: {
-      Task {
-        await updateAttributedString(code: code, scheme: colorScheme)
-      }
-    })
+    }
+    .task(id: copied) {
+      guard copied else { return }
+      try? await Task.sleep(for: .seconds(3))
+      guard !Task.isCancelled else { return }
+      copied = false
+    }
+    .task(id: request) {
+      guard let request,
+            let text = await HighlightTaskManager.shared.highlighted(request),
+            !Task.isCancelled else { return }
+      highlighted = (request, text)
+    }
   }
 }
 
