@@ -19,26 +19,40 @@ struct BlockMathView: UIViewRepresentable {
     self.pointSize = pointSize
   }
 
+  final class Coordinator {
+    var size: CGSize?
+  }
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator()
+  }
+
   func makeUIView(context: Context) -> MTMathUILabel {
     let label = MTMathUILabel()
-    label.latex = latex
-    label.textColor = UIColor(color)
     label.displayErrorInline = false
-    label.fontSize = pointSize
     label.setContentHuggingPriority(.defaultHigh, for: .vertical)
     return label
   }
 
-  func updateUIView(_ uiView: MTMathUILabel, context: Context) {
-    uiView.textColor = UIColor(color)
-    uiView.latex = latex
+  func updateUIView(_ label: MTMathUILabel, context: Context) {
+    label.textColor = UIColor(color)
+    if label.fontSize != pointSize {
+      label.fontSize = pointSize
+      context.coordinator.size = nil
+    }
+    if label.latex != latex {
+      label.latex = latex
+      context.coordinator.size = nil
+    }
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: MTMathUILabel, context: Context) -> CGSize? {
-    uiView.sizeToFit()
-    let size = uiView.bounds.size
-    // It's a known issue that MTMathUILabel may be cut off for some short statement. Manually add 1 to the height fix it.
-    return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up) + 1)
+    if let size = context.coordinator.size { return size }
+    let measured = uiView.sizeThatFits(.zero)
+    // A spare point prevents clipping short equations.
+    let size = CGSize(width: ceil(measured.width), height: ceil(measured.height) + 1)
+    context.coordinator.size = size
+    return size
   }
 }
 

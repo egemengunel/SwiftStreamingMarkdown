@@ -41,6 +41,7 @@ extension LatexAttachmentData {
 // MARK: - Latex View Provider
 
 final class LatexViewProvider: NSTextAttachmentViewProvider {
+  private var measuredSize: CGSize?
   private let latex: String
   private let fontSize: CGFloat
   private let textColor: MDColor
@@ -88,6 +89,7 @@ final class LatexViewProvider: NSTextAttachmentViewProvider {
   }
 
   override func loadView() {
+    measuredSize = nil
     let label = MTMathUILabel()
     label.latex = latex
     label.textColor = textColor
@@ -105,12 +107,22 @@ final class LatexViewProvider: NSTextAttachmentViewProvider {
     guard let mathLabel = view as? MTMathUILabel else {
       return .zero
     }
-    #if canImport(UIKit)
-    mathLabel.sizeToFit()
-    let size = mathLabel.bounds.size
-    #elseif canImport(AppKit)
-    let size = mathLabel.intrinsicContentSize
-    #endif
+    // The provider owns one expression and point size. The surrounding font
+    // may change the baseline independently of the equation's intrinsic size.
+    let size: CGSize
+    if let measuredSize {
+      size = measuredSize
+    } else {
+      #if canImport(UIKit)
+      mathLabel.sizeToFit()
+      size = mathLabel.bounds.size
+      #elseif canImport(AppKit)
+      size = mathLabel.intrinsicContentSize
+      #endif
+      if size.width > 0, size.height > 0 {
+        measuredSize = size
+      }
+    }
     let height = size.height.rounded(.up) + 1.0
     let font = attributes[.font] as? MDFont ?? MDFont.systemFont(ofSize: fontSize)
     let yOffset = (font.xHeight - height) / 2.0
