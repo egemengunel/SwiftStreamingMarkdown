@@ -37,8 +37,18 @@ final class PreparedTable: Equatable {
   let headings: [AttributedString]
   let rows: [Row]
   let rawMarkdown: String
+  let streamingConfig: MarkdownRenderConfig?
+
+  init(prefix: ArraySlice<Row>, suffix: PreparedTable, source: String, config: MarkdownRenderConfig) {
+    headers = suffix.headers
+    headings = suffix.headings
+    rows = Array(prefix) + suffix.rows
+    rawMarkdown = source
+    streamingConfig = config
+  }
 
   init(headers: [NSAttributedString], rows: [[NSAttributedString]], rawMarkdown: String, previous: PreparedTable? = nil) {
+    self.streamingConfig = nil
     self.headers = headers
     self.rawMarkdown = rawMarkdown
     if let previous, previous.headers == headers {

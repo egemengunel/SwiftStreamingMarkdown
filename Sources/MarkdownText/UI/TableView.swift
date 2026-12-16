@@ -15,6 +15,11 @@ struct TableView: View {
   @Environment(\.markdownConfig) var config: MarkdownRenderConfig
   @Environment(\.markdownController) var controller: MarkdownController?
 
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.legibilityWeight) private var legibilityWeight
+  @Environment(\.layoutDirection) private var layoutDirection
+  @Environment(\.locale) private var locale
+
   private let table: PreparedTable
   private var headings: [AttributedString] { table.headings }
   let columnMaxWidths: [Int: CGFloat]
@@ -62,14 +67,21 @@ struct TableView: View {
   @ViewBuilder
   var gridView: some View {
     VStack(alignment: .leading, spacing: 0) {
-      TableLayout(columnCount: headings.count, columnMaxWidths: self.actualColumnMaxWidths()) {
+      TableLayout(
+        table: table,
+        metrics: .init(columnMaxWidths: actualColumnMaxWidths(), dynamicTypeSize: dynamicTypeSize,
+                       legibilityWeight: legibilityWeight, direction: layoutDirection, locale: locale)
+      ) {
         ForEach(0..<headings.count, id: \.self) { colIdx in
           headerView(colIdx: colIdx)
         }
 
         ForEach(0..<numOfRows, id: \.self) { rowIdx in
-          ForEach(0..<headings.count, id: \.self) { colIdx in
-            TableCellView(row: table.rows[rowIdx], rowIdx: rowIdx, colIdx: colIdx, numOfRows: numOfRows)
+          // Keep the inner cell builder independent of the changing table snapshot.
+          let row = table.rows[rowIdx]
+          let count = numOfRows
+          ForEach(row.cells.indices, id: \.self) { colIdx in
+            TableCellView(row: row, rowIdx: rowIdx, colIdx: colIdx, numOfRows: count)
               .equatable()
           }
         }
@@ -220,52 +232,90 @@ extension View {
 }
 
 struct TableLayout: Layout {
-  struct CacheData {
-    let columnWidths: [CGFloat]
-    let rowHeights: [CGFloat]
+  struct Metrics: Equatable {
+    let columnMaxWidths: [CGFloat]
+    let dynamicTypeSize: DynamicTypeSize
+    let legibilityWeight: LegibilityWeight?
+    let direction: LayoutDirection
+    let locale: Locale
   }
 
-  let columnCount: Int
-  let columnMaxWidths: [CGFloat]
+  struct CacheData {
+    let table: PreparedTable
+    let metrics: Metrics
+    let runningWidths: [[CGFloat]]
+    let columnWidths: [CGFloat]
+    let rowHeights: [CGFloat]
+    let size: CGSize
+  }
 
+  let table: PreparedTable
+  let metrics: Metrics
+  private var columnCount: Int { table.headers.count }
   private let defaultRowHeight: CGFloat = 44
 
   func makeCache(subviews: Subviews) -> CacheData {
-    guard columnCount > 0 else { return CacheData(columnWidths: [], rowHeights: []) }
-    let rowCount = subviews.count / columnCount
+    measure(subviews, previous: nil)
+  }
 
-    var columnWidths = Array(repeating: CGFloat(0), count: columnCount)
+  func updateCache(_ cache: inout CacheData, subviews: Subviews) {
+    let canReuse = cache.metrics == metrics && cache.table !== table && table.streamingConfig != nil
+    cache = measure(subviews, previous: canReuse ? cache : nil)
+  }
+
+  private func measure(_ subviews: Subviews, previous: CacheData?) -> CacheData {
+    let rowCount = columnCount == 0 ? 0 : subviews.count / columnCount
+    var widths = Array(repeating: CGFloat.zero, count: columnCount)
+    var runningWidths: [[CGFloat]] = []
+    var reusable = 0
+
+    // Measure the header first. Each cached width vector includes all preceding
+    // rows, so rewriting the last row can shrink a column as well as grow it.
     for row in 0..<rowCount {
-      for col in 0..<columnCount {
-        let index = row * columnCount + col
-        let size = subviews[index].sizeThatFits(.unspecified)
-        columnWidths[col] = min(max(columnWidths[col], size.width), columnMaxWidths[col])
+      if row > 0, reusable == row - 1, let previous,
+         previous.runningWidths.indices.contains(row),
+         table.rows.indices.contains(row - 1), previous.table.rows.indices.contains(row - 1),
+         table.rows[row - 1] === previous.table.rows[row - 1],
+         runningWidths[0] == previous.runningWidths[0] {
+        widths = previous.runningWidths[row]
+        reusable = row
+      } else {
+        for col in 0..<columnCount where widths[col] < metrics.columnMaxWidths[col] {
+          let size = subviews[row * columnCount + col].sizeThatFits(.unspecified)
+          widths[col] = min(max(widths[col], size.width), metrics.columnMaxWidths[col])
+        }
       }
+      runningWidths.append(widths)
     }
 
-    var rowHeights = Array(repeating: CGFloat(0), count: rowCount)
+    // A changed column width can reflow every row, even if its content is unchanged.
+    let reuseHeights = previous?.columnWidths == widths
+    var heights: [CGFloat] = []
     for row in 0..<rowCount {
+      if row > 0, row <= reusable, reuseHeights, let previous {
+        heights.append(previous.rowHeights[row])
+        continue
+      }
       var rowHeight: CGFloat = 0
       for col in 0..<columnCount {
         let index = row * columnCount + col
-        let height = subviews[index].sizeThatFits(.init(width: columnWidths[col], height: nil)).height
-        let cellHeight = height.isFinite ? height : defaultRowHeight
-        rowHeight = max(rowHeight, cellHeight)
+        let height = subviews[index].sizeThatFits(.init(width: widths[col], height: nil)).height
+        rowHeight = max(rowHeight, height.isFinite ? height : defaultRowHeight)
       }
-      rowHeights[row] = rowHeight
+      heights.append(rowHeight)
     }
 
-    return CacheData(columnWidths: columnWidths, rowHeights: rowHeights)
+    return CacheData(table: table, metrics: metrics, runningWidths: runningWidths,
+                     columnWidths: widths, rowHeights: heights,
+                     size: CGSize(width: widths.reduce(0, +), height: heights.reduce(0, +)))
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> CGSize {
-    let totalWidth = cache.columnWidths.reduce(0, +)
-    let totalHeight = cache.rowHeights.reduce(0, +)
-    return CGSize(width: totalWidth, height: totalHeight)
+    cache.size
   }
 
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) {
-    guard bounds.origin.y.isFinite else {
+    guard columnCount > 0, bounds.origin.y.isFinite else {
       return
     }
     let rowCount = subviews.count / columnCount
