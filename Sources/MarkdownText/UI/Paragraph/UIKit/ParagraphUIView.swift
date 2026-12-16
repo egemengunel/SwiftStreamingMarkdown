@@ -28,6 +28,7 @@ class ParagraphUIView: UITextView {
   private var activeAnimations: [FadeAnimationData] = []
   private var fadeAnimationDisplayLink: CADisplayLink?
   private var cachedSize: CachedParagraphUIViewSize?
+  private var measurements: [CGFloat: CGSize] = [:]
 
   var textContextMenu: TextContextMenu?
   var markdownController: MarkdownController?
@@ -52,6 +53,29 @@ class ParagraphUIView: UITextView {
     activeAnimations.removeAll()
   }
 
+  func prepareForReuse() {
+    tearDownDisplayLink()
+    if !activeAnimations.isEmpty {
+      activeAnimations.removeAll()
+      attributedText = applyLineSpacing(to: paragraphContents, lineSpacing: lineSpacing)
+    }
+    layer.removeAllAnimations()
+    alpha = 1
+    selectedTextRange = nil
+    onUrlTap = { _ in }
+    markdownController = nil
+    textContextMenu = nil
+  }
+
+  func measuredSize(for width: CGFloat) -> CGSize {
+    if let size = measurements[width] { return size }
+    let size = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+    let result = CGSize(width: size.width, height: size.height.rounded(.up))
+    if measurements.count >= 4 { measurements.removeAll(keepingCapacity: true) }
+    measurements[width] = result
+    return result
+  }
+
   override func willMove(toWindow newWindow: UIWindow?) {
     super.willMove(toWindow: newWindow)
     // Fix for crash: "UIPreviewTarget requires that the container view is in a window". When the view is removed from the window (e.g. scrolled out in LazyVStack), we should clear the selection to prevent any pending menu or drag interactions from trying to reference the detached view.
@@ -70,6 +94,13 @@ class ParagraphUIView: UITextView {
 
   override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
     super.traitCollectionDidChange(previousTraitCollection)
+    if traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory ||
+      traitCollection.legibilityWeight != previousTraitCollection?.legibilityWeight ||
+      traitCollection.layoutDirection != previousTraitCollection?.layoutDirection {
+      measurements.removeAll()
+      invalidateCachedSize()
+      invalidateIntrinsicContentSize()
+    }
     if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
       AppAppearance.update(style: traitCollection.userInterfaceStyle)
     }
@@ -93,10 +124,10 @@ class ParagraphUIView: UITextView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    if bounds.width != cachedSize?.targetWidth {
+    if let cachedSize, bounds.width != cachedSize.targetWidth {
       invalidateCachedSize()
+      invalidateIntrinsicContentSize()
     }
-    invalidateIntrinsicContentSize()
   }
 
   func setParagraphContents(_ newContents: NSMutableAttributedString, lineSpacing: CGFloat? = nil, animatedByWord: Bool) {
@@ -107,6 +138,7 @@ class ParagraphUIView: UITextView {
     guard paragraphContents != newContents || self.lineSpacing != lineSpacing else {
       return
     }
+    measurements.removeAll(keepingCapacity: true)
     self.paragraphContents = newContents
     self.lineSpacing = lineSpacing
 

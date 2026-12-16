@@ -4,36 +4,47 @@
 //
 
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 class ParagraphViewCache {
   @WithLock
   private var cachedViews: [MDParagraphView] = []
-  private let maxCacheSize = 50
+  private let maxCacheSize = 16
 
   private init() {}
 
   static let shared: ParagraphViewCache = .init()
 
-  func createOrReuseView(contents: NSMutableAttributedString, lineSpacing: CGFloat?) -> MDParagraphView {
-    if let availableView = findAvailableCachedView() {
-      return availableView
+  #if canImport(UIKit)
+  // Only dismantled views are eligible. SwiftUI may temporarily detach a live
+  // paragraph while scrolling, so a missing superview alone isn't ownership.
+  @MainActor
+  func createOrReuseView(contents: NSMutableAttributedString, lineSpacing: CGFloat?) -> ParagraphUIView {
+    let cached = $cachedViews.mutate { views -> ParagraphUIView? in
+      let match = views.lastIndex {
+        $0.paragraphContents === contents && $0.lineSpacing == lineSpacing && $0.superview == nil && $0.window == nil
+      }
+      guard let index = match ?? views.firstIndex(where: { $0.superview == nil && $0.window == nil }) else {
+        return nil
+      }
+      return views.remove(at: index)
     }
-    let newView = MDParagraphView()
-    if $cachedViews.read(closure: { $0.count }) < maxCacheSize {
-      $cachedViews.mutate { $0.append(newView) }
-    }
-    return newView
+    return cached ?? ParagraphUIView()
   }
+
+  @MainActor
+  func recycle(_ view: ParagraphUIView) {
+    view.prepareForReuse()
+    $cachedViews.mutate { views in
+      if views.count >= maxCacheSize { views.removeFirst() }
+      views.append(view)
+    }
+  }
+  #endif
 
   func clearCache() {
     $cachedViews.mutate { $0.removeAll() }
-  }
-
-  private func findAvailableCachedView() -> MDParagraphView? {
-    $cachedViews.read(closure: { cachedView in
-      cachedView.first { view in
-        view.superview == nil && view.window == nil
-      }
-    })
   }
 }

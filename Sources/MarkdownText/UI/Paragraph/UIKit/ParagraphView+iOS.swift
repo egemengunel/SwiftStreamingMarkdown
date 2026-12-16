@@ -14,8 +14,8 @@ struct ParagraphView: UIViewRepresentable {
   var contents: NSMutableAttributedString
   var lineSpacing: CGFloat?
 
-  func makeCoordinator() -> Coordinator {
-    Coordinator()
+  static func dismantleUIView(_ uiView: ParagraphUIView, coordinator: ()) {
+    ParagraphViewCache.shared.recycle(uiView)
   }
 
   func makeUIView(context: Context) -> ParagraphUIView {
@@ -51,36 +51,7 @@ struct ParagraphView: UIViewRepresentable {
       return nil
     }
 
-    // Check if content or lineSpacing changed - if so, clear the cache
-    if contents != context.coordinator.lastContents || lineSpacing != context.coordinator.lastLineSpacing {
-      context.coordinator.sizeCache.removeAll()
-      context.coordinator.lastContents = contents
-      context.coordinator.lastLineSpacing = lineSpacing
-    }
-
-    // Round width to avoid cache misses from floating point precision issues
-    let cacheKey = (width * 10).rounded() / 10 // Round to 1 decimal place
-
-    // Check if we have a cached size for this width
-    if let cachedSize = context.coordinator.sizeCache[cacheKey] {
-      return cachedSize
-    }
-
-    // Calculate new size
-    let targetSize = CGSize(width: width, height: .greatestFiniteMagnitude)
-    let size = uiView.sizeThatFits(targetSize)
-    let calculatedSize = CGSize(width: size.width, height: size.height.rounded(.up))
-
-    context.coordinator.sizeCache[cacheKey] = calculatedSize
-
-    return calculatedSize
-  }
-
-  class Coordinator {
-    // Cache all calculated sizes keyed by width
-    var sizeCache: [CGFloat: CGSize] = [:]
-    var lastContents: NSMutableAttributedString?
-    var lastLineSpacing: CGFloat?
+    return uiView.measuredSize(for: width)
   }
 }
 
