@@ -10,6 +10,10 @@ import SwiftUI
 extension Markdown.Table: BlockConvertible {
 
   func convert(attributeContainer: NSAttributeContainer, config: MarkdownRenderConfig) -> MarkdownRenderable {
+    convert(attributeContainer: attributeContainer, config: config, previous: nil)
+  }
+
+  func convert(attributeContainer: NSAttributeContainer, config: MarkdownRenderConfig, previous: PreparedTable?) -> MarkdownRenderable {
     var bodyContainer = attributeContainer
     var headerContainer = attributeContainer
     bodyContainer[.font] = config.tableStyle.textFonts.normal
@@ -38,6 +42,7 @@ extension Markdown.Table: BlockConvertible {
     let headerColumnCount = self.head.childCount
     let isWellFormed = self.body.children.allSatisfy { $0.childCount == headerColumnCount }
     let rawMarkdown = isWellFormed ? self.format() : ""
-    return .table(id: self.id, headers: headerCells, rows: rows, rawMarkdown: rawMarkdown)
+    let table = PreparedTable(headers: headerCells, rows: rows, rawMarkdown: rawMarkdown, previous: previous)
+    return .table(id: self.id, table: table)
   }
 }

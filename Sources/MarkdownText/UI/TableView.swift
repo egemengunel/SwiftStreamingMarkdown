@@ -11,17 +11,12 @@ import UIKit
 import AppKit
 #endif
 
-enum RowContent: Equatable {
-  case text(string: AttributedString)
-  case containsAttachment(string: NSAttributedString)
-}
-
 struct TableView: View {
   @Environment(\.markdownConfig) var config: MarkdownRenderConfig
   @Environment(\.markdownController) var controller: MarkdownController?
 
-  let headings: [AttributedString]
-  let rows: [[RowContent]]
+  private let table: PreparedTable
+  private var headings: [AttributedString] { table.headings }
   let columnMaxWidths: [Int: CGFloat]
 
   private let defaultMaxColumnWidth: CGFloat = 200
@@ -30,26 +25,19 @@ struct TableView: View {
   @State private var isCopyPressed: Bool = false
   @State private var isCopyScaled: Bool = false
 
-  private let rawMarkdown: String
+  private var rawMarkdown: String { table.rawMarkdown }
 
   init(headings: [NSMutableAttributedString], rows: [[NSMutableAttributedString]], columnMaxWidths: [Int: CGFloat] = [:], rawMarkdown: String = "") {
-    self.headings = headings.map { AttributedString($0) }
-    self.rows = rows.map { row in
-      row.map { content in
-        if content.containsAttachments(in: NSRange(location: 0, length: content.length)) {
-          return .containsAttachment(string: content)
-        } else {
-          return .text(string: AttributedString(content))
-        }
-      }
-    }
+    self.init(table: PreparedTable(headers: headings, rows: rows, rawMarkdown: rawMarkdown), columnMaxWidths: columnMaxWidths)
+  }
 
+  init(table: PreparedTable, columnMaxWidths: [Int: CGFloat] = [:]) {
+    self.table = table
     self.columnMaxWidths = columnMaxWidths
-    self.rawMarkdown = rawMarkdown
   }
 
   private var numOfRows: Int {
-    return rows.count
+    table.rows.count
   }
 
   private func headerView(colIdx: Int) -> some View {
@@ -81,7 +69,8 @@ struct TableView: View {
 
         ForEach(0..<numOfRows, id: \.self) { rowIdx in
           ForEach(0..<headings.count, id: \.self) { colIdx in
-            gridCellViewFor(rowIdx: rowIdx, colIdx: colIdx)
+            TableCellView(row: table.rows[rowIdx], rowIdx: rowIdx, colIdx: colIdx, numOfRows: numOfRows)
+              .equatable()
           }
         }
       }
@@ -97,41 +86,6 @@ struct TableView: View {
     }
 
     return actualColumnMaxWidths
-  }
-
-  @ViewBuilder
-  private func gridCellViewFor(rowIdx: Int, colIdx: Int) -> some View {
-    let content = rows[rowIdx][colIdx]
-    switch content {
-    case .containsAttachment(let nsAttributedString):
-      HStack(spacing: 0) {
-        ParagraphView(contents: applyTypographyThemingAndGetContent(nsAttributedString))
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .accessibilityValue(String.itemPositionInTable(rowIndex: rowIdx + 2, totalRow: numOfRows + 1, columnIndex: colIdx + 1, totalColumn: headings.count))
-        Spacer()
-      }
-      .frame(maxHeight: .infinity)
-      .padding(12)
-      .id("\(colIdx)-\(rowIdx)")
-      .applyCellBorder(colIndex: colIdx, colCount: headings.count, rowIndex: rowIdx, rowCount: numOfRows, color: config.tableStyle.borderColor)
-    case .text(let attributedString):
-      HStack(spacing: 0) {
-        Text(attributedString)
-          .foregroundStyle(config.tableStyle.regularTextColor)
-          .lineLimit(nil)
-          .multilineTextAlignment(.leading)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-          .if(config.shouldAnimateText) { view in
-            view.fadeInTextTransition(attributedString: attributedString)
-          }
-          .accessibilityValue(String.itemPositionInTable(rowIndex: rowIdx + 2, totalRow: numOfRows + 1, columnIndex: colIdx + 1, totalColumn: headings.count))
-        Spacer()
-      }
-      .frame(maxHeight: .infinity)
-      .padding(12)
-      .id("\(colIdx)-\(rowIdx)")
-      .applyCellBorder(colIndex: colIdx, colCount: headings.count, rowIndex: rowIdx, rowCount: numOfRows, color: config.tableStyle.borderColor)
-    }
   }
 
   var body: some View {
@@ -332,8 +286,63 @@ struct TableLayout: Layout {
   }
 }
 
-// MARK: - Helper Functions
-extension TableView {
+// MARK: - TableCellView
+private struct TableCellView: View, Equatable {
+  @Environment(\.markdownConfig) private var config: MarkdownRenderConfig
+
+  let row: PreparedTable.Row
+  let rowIdx: Int
+  let colIdx: Int
+  let numOfRows: Int
+
+  private let rowID: ObjectIdentifier
+
+  init(row: PreparedTable.Row, rowIdx: Int, colIdx: Int, numOfRows: Int) {
+    self.row = row
+    self.rowID = ObjectIdentifier(row)
+    self.rowIdx = rowIdx
+    self.colIdx = colIdx
+    self.numOfRows = numOfRows
+  }
+
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.rowID == rhs.rowID && lhs.rowIdx == rhs.rowIdx && lhs.colIdx == rhs.colIdx && lhs.numOfRows == rhs.numOfRows
+  }
+
+  var body: some View {
+    let content = row.cells[colIdx]
+    switch content {
+    case .containsAttachment(let nsAttributedString):
+      HStack(spacing: 0) {
+        ParagraphView(contents: applyTypographyThemingAndGetContent(nsAttributedString))
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          .accessibilityValue(String.itemPositionInTable(rowIndex: rowIdx + 2, totalRow: numOfRows + 1, columnIndex: colIdx + 1, totalColumn: row.cells.count))
+        Spacer()
+      }
+      .frame(maxHeight: .infinity)
+      .padding(12)
+      .id("\(colIdx)-\(rowIdx)")
+      .applyCellBorder(colIndex: colIdx, colCount: row.cells.count, rowIndex: rowIdx, rowCount: numOfRows, color: config.tableStyle.borderColor)
+    case .text(let attributedString):
+      HStack(spacing: 0) {
+        Text(attributedString)
+          .foregroundStyle(config.tableStyle.regularTextColor)
+          .lineLimit(nil)
+          .multilineTextAlignment(.leading)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          .if(config.shouldAnimateText) { view in
+            view.fadeInTextTransition(attributedString: attributedString)
+          }
+          .accessibilityValue(String.itemPositionInTable(rowIndex: rowIdx + 2, totalRow: numOfRows + 1, columnIndex: colIdx + 1, totalColumn: row.cells.count))
+        Spacer()
+      }
+      .frame(maxHeight: .infinity)
+      .padding(12)
+      .id("\(colIdx)-\(rowIdx)")
+      .applyCellBorder(colIndex: colIdx, colCount: row.cells.count, rowIndex: rowIdx, rowCount: numOfRows, color: config.tableStyle.borderColor)
+    }
+  }
+
   /// Apply typography theming and return themed content for use with ParagraphView
   private func applyTypographyThemingAndGetContent(_ attributedString: NSAttributedString) -> NSMutableAttributedString {
     // Apply typography theming for table cells

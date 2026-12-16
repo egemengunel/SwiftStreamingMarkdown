@@ -32,10 +32,20 @@ extension MarkdownParser {
   ///   - config: Render configuration applied when building the renderable.
   /// - Returns: A `RenderableDocument` built from the parsed `Document`.
   public func parse(text: String, config: MarkdownRenderConfig) async -> RenderableDocument {
+    await parse(text: text, config: config, previous: nil)
+  }
+
+  /// Reuse prepared cells when extending a standalone streaming table.
+  public func parse(text: String, config: MarkdownRenderConfig, previous: RenderableDocument?) async -> RenderableDocument {
     let document = await parse(
       text: text,
       option: .init(speculativeRewrite: false, imageSupport: config.imageConfig.enabled)
     ).document
+    if let previous, previous.renderables.count == 1, case .table(_, let snapshot) = previous.renderables[0],
+       document.childCount == 1, let table = document.child(at: 0) as? Markdown.Table {
+      let block = table.convert(attributeContainer: NSAttributeContainer(), config: config, previous: snapshot)
+      return RenderableDocument(renderables: [block])
+    }
     return await RenderableDocument(document: document, config: config)
   }
 }

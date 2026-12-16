@@ -92,9 +92,9 @@ extension MarkdownRenderable {
       return items.plainText(separator: "\n")
     case .codeBlock(_, _, let code):
       return code
-    case .table(_, let headers, let rows, _):
-      let headerLine = headers.map { $0.string }.joined(separator: "\t")
-      let rowLines = rows.map { row in row.map { $0.string }.joined(separator: "\t") }
+    case .table(_, let table):
+      let headerLine = table.headers.map { $0.string }.joined(separator: "\t")
+      let rowLines = table.rows.map { row in row.source.map { $0.string }.joined(separator: "\t") }
       return ([headerLine] + rowLines).joined(separator: "\n")
     case .blockQuote(_, let item):
       return item.quoteType.plainText
@@ -135,8 +135,8 @@ extension MarkdownRenderable {
       return items.flatMap { $0.attributedStrings() }
     case .unorderedList(_, let items, _):
       return items.flatMap { $0.attributedStrings() }
-    case .table(_, let headers, let rows, _):
-      return headers + rows.flatMap { $0 }
+    case .table(_, let table):
+      return table.headers + table.rows.flatMap { $0.source }
     default:
       return []
     }

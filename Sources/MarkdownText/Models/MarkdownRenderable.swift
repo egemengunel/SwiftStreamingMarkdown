@@ -34,7 +34,7 @@ indirect enum MarkdownRenderable: Identifiable, Equatable, @unchecked Sendable {
   case codeBlock(id: String, language: String?, code: String)
 
   /// To be rendered as a table
-  case table(id: String, headers: [NSMutableAttributedString], rows: [[NSMutableAttributedString]], rawMarkdown: String)
+  case table(id: String, table: PreparedTable)
 
   /// To be rendered as thematic break
   case thematicBreak(id: String)
@@ -54,7 +54,7 @@ indirect enum MarkdownRenderable: Identifiable, Equatable, @unchecked Sendable {
     case .orderedList(let id, _): return id
     case .unorderedList(let id, _, _): return id
     case .codeBlock(let id, _, _): return id
-    case .table(let id, _, _, _): return id
+    case .table(let id, _): return id
     case .thematicBreak(let id): return id
     case .blockQuote(let id, _): return id
     case .image(let id, _): return id
