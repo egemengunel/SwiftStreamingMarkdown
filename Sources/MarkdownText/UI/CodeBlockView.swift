@@ -41,6 +41,14 @@ struct CodeBlockView: View {
 
   @ViewBuilder
   var codeblock: some View {
+    if #available(iOS 17, macOS 14, *) {
+      scrollingCode.safeAreaPadding(.horizontal, 16)
+    } else {
+      scrollingCode.padding(.horizontal, 16)
+    }
+  }
+
+  private var scrollingCode: some View {
     ScrollView(.horizontal) {
       HStack(alignment: .top) {
         Group {
@@ -59,7 +67,7 @@ struct CodeBlockView: View {
       // all janky.
       transaction.animation = nil
     }
-    .padding(16)
+    .padding(.vertical, 16)
   }
 
   var body: some View {
